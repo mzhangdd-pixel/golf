@@ -513,22 +513,36 @@ const GolfGame: React.FC = () => {
         ctx.fill();
     }
 
-    // 7. Ball Trail
+    // 7. Ball Trail - Enhanced with gradient
     if (trailRef.current.length > 1) {
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
         for (let i = 0; i < trailRef.current.length - 1; i++) {
             const p1 = trailRef.current[i];
             const p2 = trailRef.current[i + 1];
-            
+
             ctx.beginPath();
             ctx.moveTo(p1.pos.x, p1.pos.y - p1.z);
             ctx.lineTo(p2.pos.x, p2.pos.y - p2.z);
-            
+
             // Dynamic width based on height (perspective)
-            ctx.lineWidth = 1 + (p1.z / 30);
-            ctx.strokeStyle = `rgba(255, 255, 255, ${p1.opacity * 0.6})`;
+            const width = 2 + (p1.z / 30);
+            ctx.lineWidth = width;
+
+            // Gradient trail color (white to cyan based on height)
+            const heightFactor = Math.min(p1.z / 100, 1);
+            const r = 255;
+            const g = 255 - (heightFactor * 95);
+            const b = 255 - (heightFactor * 0);
+            ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${p1.opacity * 0.7})`;
+
+            // Add glow for high trails
+            if (p1.z > 20) {
+                ctx.shadowColor = `rgba(96, 165, 250, ${p1.opacity * 0.4})`;
+                ctx.shadowBlur = 4;
+            }
             ctx.stroke();
+            ctx.shadowBlur = 0;
         }
     }
 
@@ -596,37 +610,71 @@ const GolfGame: React.FC = () => {
         ctx.stroke();
     }
 
-    // 10. Aim Line
+    // 10. Aim Line - Enhanced with gradient and glow
     if (dragRef.current.start && dragRef.current.current && !ball.inHole && !gameState.isMoving) {
         const start = ball.pos;
         const dragVector = Vec2.sub(dragRef.current.start, dragRef.current.current);
         const mag = Vec2.mag(dragVector);
-        const limitedMag = Math.min(mag, 250); 
+        const limitedMag = Math.min(mag, 250);
         const stats = CLUB_STATS[selectedClub];
         const angle = Math.atan2(dragVector.y, dragVector.x);
         const endX = start.x + Math.cos(angle) * limitedMag;
         const endY = start.y + Math.sin(angle) * limitedMag;
+        const powerPercent = (limitedMag / 250) * 100;
+
+        // Gradient line
+        const lineGrad = ctx.createLinearGradient(start.x, start.y, endX, endY);
+        lineGrad.addColorStop(0, stats.color);
+        lineGrad.addColorStop(1, `${stats.color}88`);
+
+        // Glow effect
+        ctx.shadowColor = stats.color;
+        ctx.shadowBlur = 8;
 
         // Line
         ctx.beginPath();
         ctx.moveTo(start.x, start.y);
         ctx.lineTo(endX, endY);
-        ctx.strokeStyle = stats.color;
-        ctx.lineWidth = 3;
-        ctx.setLineDash([8, 6]);
+        ctx.strokeStyle = lineGrad;
+        ctx.lineWidth = 4;
+        ctx.setLineDash([10, 8]);
         ctx.stroke();
         ctx.setLineDash([]);
-        
-        // Impact Indicator
+        ctx.shadowBlur = 0;
+
+        // Impact Indicator with glow
+        ctx.shadowColor = stats.color;
+        ctx.shadowBlur = 12;
         ctx.fillStyle = stats.color;
         ctx.beginPath();
-        ctx.arc(endX, endY, 4, 0, Math.PI*2);
+        ctx.arc(endX, endY, 6, 0, Math.PI*2);
         ctx.fill();
 
-        // Power Text
+        // Outer ring
+        ctx.strokeStyle = `${stats.color}AA`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(endX, endY, 10, 0, Math.PI*2);
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+
+        // Power Text with background
+        const powerText = `${Math.round(powerPercent)}%`;
+        ctx.font = "bold 16px sans-serif";
+        const textMetrics = ctx.measureText(powerText);
+        const textX = endX + 14;
+        const textY = endY - 4;
+
+        // Text background
+        ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
+        ctx.fillRect(textX - 4, textY - 16, textMetrics.width + 8, 22);
+
+        // Text
         ctx.fillStyle = "white";
-        ctx.font = "bold 14px sans-serif";
-        ctx.fillText(`${Math.round((limitedMag / 250) * 100)}%`, endX + 10, endY);
+        ctx.shadowColor = "rgba(0, 0, 0, 0.8)";
+        ctx.shadowBlur = 4;
+        ctx.fillText(powerText, textX, textY);
+        ctx.shadowBlur = 0;
     }
 
     ctx.restore(); // Restore camera transform
@@ -642,19 +690,31 @@ const GolfGame: React.FC = () => {
   const drawMinimap = (ctx: CanvasRenderingContext2D) => {
     const course = courseRef.current;
     const bounds = course.bounds;
-    const mapW = 200;
-    const mapH = 150;
-    const margin = 20;
-    
+    const mapW = 220;
+    const mapH = 165;
+    const margin = 24;
+
     // Top Right Corner
     const startX = ctx.canvas.width - mapW - margin;
     const startY = margin;
-    
-    // Background
-    ctx.fillStyle = "rgba(15, 23, 42, 0.8)";
+
+    // Background with gradient
+    const bgGrad = ctx.createLinearGradient(startX, startY, startX + mapW, startY + mapH);
+    bgGrad.addColorStop(0, "rgba(15, 23, 42, 0.95)");
+    bgGrad.addColorStop(1, "rgba(30, 41, 59, 0.95)");
+    ctx.fillStyle = bgGrad;
+    ctx.shadowColor = "rgba(0,0,0,0.5)";
+    ctx.shadowBlur = 20;
     ctx.fillRect(startX, startY, mapW, mapH);
-    ctx.strokeStyle = "rgba(255,255,255,0.2)";
-    ctx.lineWidth = 2;
+    ctx.shadowBlur = 0;
+
+    // Border with gradient
+    const borderGrad = ctx.createLinearGradient(startX, startY, startX + mapW, startY + mapH);
+    borderGrad.addColorStop(0, "rgba(59, 130, 246, 0.4)");
+    borderGrad.addColorStop(0.5, "rgba(96, 165, 250, 0.5)");
+    borderGrad.addColorStop(1, "rgba(59, 130, 246, 0.4)");
+    ctx.strokeStyle = borderGrad;
+    ctx.lineWidth = 3;
     ctx.strokeRect(startX, startY, mapW, mapH);
 
     // Calculate Scale
@@ -694,19 +754,41 @@ const GolfGame: React.FC = () => {
         }
     });
 
-    // Draw Hole
+    // Draw Hole with glow
     const mHole = toMap(course.holePos);
+    ctx.shadowColor = "#ef4444";
+    ctx.shadowBlur = 8;
     ctx.fillStyle = "#ef4444";
-    ctx.beginPath(); ctx.arc(mHole.x, mHole.y, 3, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(mHole.x, mHole.y, 4, 0, Math.PI*2); ctx.fill();
+    ctx.shadowBlur = 0;
 
-    // Draw Ball
+    // Flag on minimap
+    ctx.strokeStyle = "#fff";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(mHole.x, mHole.y);
+    ctx.lineTo(mHole.x, mHole.y - 10);
+    ctx.stroke();
+    ctx.fillStyle = "#ef4444";
+    ctx.beginPath();
+    ctx.moveTo(mHole.x, mHole.y - 10);
+    ctx.lineTo(mHole.x + 6, mHole.y - 8);
+    ctx.lineTo(mHole.x, mHole.y - 6);
+    ctx.fill();
+
+    // Draw Ball with glow and pulse
     const mBall = toMap(ballRef.current.pos);
+    ctx.shadowColor = "#60a5fa";
+    ctx.shadowBlur = 10;
     ctx.fillStyle = "white";
-    ctx.beginPath(); ctx.arc(mBall.x, mBall.y, 3, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(mBall.x, mBall.y, 4, 0, Math.PI*2); ctx.fill();
+    ctx.shadowBlur = 0;
+
     // Pulse ring
-    ctx.strokeStyle = "white";
-    ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.arc(mBall.x, mBall.y, 6 + Math.sin(Date.now()/200)*2, 0, Math.PI*2); ctx.stroke();
+    const pulseRadius = 7 + Math.sin(Date.now()/200)*2;
+    ctx.strokeStyle = `rgba(96, 165, 250, ${0.8 - (pulseRadius - 7) / 4})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(mBall.x, mBall.y, pulseRadius, 0, Math.PI*2); ctx.stroke();
   };
 
   const loop = () => {
@@ -783,7 +865,7 @@ const GolfGame: React.FC = () => {
       />
       
       {/* Top Left HUD: Scores - Enhanced UI */}
-      <div className="absolute top-6 left-6 flex gap-4 pointer-events-none z-10">
+      <div className="absolute top-6 left-6 flex flex-col gap-4 pointer-events-none z-10">
         <div className="bg-gradient-to-br from-slate-900/95 via-slate-800/95 to-slate-900/95 backdrop-blur-xl text-white p-5 rounded-3xl border-2 border-slate-600/50 shadow-[0_8px_32px_rgba(0,0,0,0.5)] flex gap-8 relative overflow-hidden">
             {/* Decorative gradient overlay */}
             <div className="absolute inset-0 bg-gradient-to-br from-blue-500/5 via-transparent to-green-500/5 pointer-events-none"></div>
@@ -807,9 +889,26 @@ const GolfGame: React.FC = () => {
             </div>
         </div>
 
+        {/* Distance to Hole Display */}
+        {!gameState.gameOver && !ballRef.current.inHole && (
+            <div className="bg-gradient-to-br from-purple-900/95 via-purple-800/95 to-purple-900/95 backdrop-blur-xl text-white p-4 rounded-3xl border-2 border-purple-600/50 shadow-[0_8px_32px_rgba(0,0,0,0.5)] flex items-center gap-4 relative overflow-hidden">
+                {/* Decorative gradient overlay */}
+                <div className="absolute inset-0 bg-gradient-to-br from-purple-500/10 via-transparent to-pink-500/10 pointer-events-none"></div>
+
+                <Target className="w-6 h-6 text-purple-400 drop-shadow-lg relative z-10" strokeWidth={2.5} />
+                <div className="relative z-10">
+                    <p className="text-[10px] text-purple-300 uppercase font-extrabold tracking-widest">距离球洞</p>
+                    <p className="text-3xl font-black text-white drop-shadow-lg">
+                        {Math.round(Vec2.dist(ballRef.current.pos, courseRef.current.holePos))}
+                        <span className="text-lg ml-1 text-purple-300">码</span>
+                    </p>
+                </div>
+            </div>
+        )}
+
         <button
                 onClick={() => setMinimapVisible(!minimapVisible)}
-                className="bg-gradient-to-br from-slate-900/95 to-slate-800/95 hover:from-slate-800/95 hover:to-slate-700/95 backdrop-blur-xl p-4 h-fit rounded-3xl border-2 border-slate-600/50 text-white pointer-events-auto transition-all duration-300 shadow-[0_8px_32px_rgba(0,0,0,0.5)] hover:shadow-[0_8px_40px_rgba(59,130,246,0.4)] hover:border-blue-500/50 active:scale-95"
+                className="bg-gradient-to-br from-slate-900/95 to-slate-800/95 hover:from-slate-800/95 hover:to-slate-700/95 backdrop-blur-xl p-4 w-fit rounded-3xl border-2 border-slate-600/50 text-white pointer-events-auto transition-all duration-300 shadow-[0_8px_32px_rgba(0,0,0,0.5)] hover:shadow-[0_8px_40px_rgba(59,130,246,0.4)] hover:border-blue-500/50 active:scale-95"
             >
                 <MapIcon size={22} strokeWidth={2.5} />
             </button>
