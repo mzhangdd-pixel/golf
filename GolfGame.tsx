@@ -45,6 +45,8 @@ const GolfGame: React.FC = () => {
   const [selectedClub, setSelectedClub] = useState<ClubType>(ClubType.WOOD);
   const [minimapVisible, setMinimapVisible] = useState(true);
   const [isOnGreen, setIsOnGreen] = useState(false);
+  const [trajectoryMode, setTrajectoryMode] = useState(false); // Trajectory aim line toggle
+  const [zoomLevel, setZoomLevel] = useState(1); // Zoom level (0.5 to 2)
 
   // --- Initialization & Patterns ---
   useEffect(() => {
@@ -120,6 +122,59 @@ const GolfGame: React.FC = () => {
     }
 
     return TerrainType.ROUGH;
+  };
+
+  // Calculate actual max distance for a club at full power
+  const calculateMaxDistance = (club: ClubType): number => {
+    const stats = CLUB_STATS[club];
+    const maxPower = 250; // Full drag distance
+    const force = maxPower * PHYSICS.POWER_MULTIPLIER * stats.powerMod;
+    const velocity = { x: force, y: 0 }; // Horizontal
+    const vz = force * (stats.loft / 10);
+
+    let simPos = { x: 0, y: 0 };
+    let simVel = { ...velocity };
+    let simZ = 0;
+    let simVz = vz;
+
+    const maxSteps = 1000;
+    let step = 0;
+
+    while (step < maxSteps) {
+      simPos = Vec2.add(simPos, simVel);
+
+      if (simZ > 0 || simVz > 0) {
+        simZ += simVz;
+        simVz -= PHYSICS.GRAVITY;
+        simVel = Vec2.mult(simVel, PHYSICS.FRICTION_AIR);
+
+        if (simZ <= 0) {
+          simZ = 0;
+          // For Wood and Iron: first landing
+          if (club !== ClubType.PUTTER && Math.abs(simVz) > 2) {
+            simVz = -simVz * stats.bounce;
+            simVel = Vec2.mult(simVel, 0.65);
+          } else {
+            simVz = 0;
+            if (club !== ClubType.PUTTER) break; // Wood/Iron: stop at first landing
+          }
+        }
+      }
+
+      // Ground rolling (for putter, continue until stop)
+      if (simZ <= 0 && simVz === 0) {
+        const friction = club === ClubType.PUTTER ? 0.99 : 0.96; // Assume fairway/green
+        simVel = Vec2.mult(simVel, friction);
+
+        if (Vec2.mag(simVel) < PHYSICS.VELOCITY_STOP_THRESHOLD) {
+          break;
+        }
+      }
+
+      step++;
+    }
+
+    return Math.round(Vec2.mag(simPos));
   };
 
   const spawnParticles = (pos: Vector2, color: string, count: number = 10, type: 'splash' | 'dust' | 'confetti' = 'dust') => {
@@ -230,10 +285,10 @@ const GolfGame: React.FC = () => {
         ball.z += ball.vz;
         ball.vz -= PHYSICS.GRAVITY;
         
-        // Wind
+        // Wind (reduced influence)
         if (ball.z > 0 && gameState.wind) {
-           ball.vel.x += gameState.wind.x * 0.008;
-           ball.vel.y += gameState.wind.y * 0.008;
+           ball.vel.x += gameState.wind.x * 0.002;
+           ball.vel.y += gameState.wind.y * 0.002;
         }
 
         // Bounce
@@ -348,6 +403,13 @@ const GolfGame: React.FC = () => {
     ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
 
     ctx.save();
+    // Apply zoom
+    const centerX = ctx.canvas.width / 2;
+    const centerY = ctx.canvas.height / 2;
+    ctx.translate(centerX, centerY);
+    ctx.scale(zoomLevel, zoomLevel);
+    ctx.translate(-centerX, -centerY);
+
     ctx.translate(-cameraRef.current.x, -cameraRef.current.y);
 
     const shapes = courseRef.current.shapes;
@@ -610,60 +672,198 @@ const GolfGame: React.FC = () => {
         ctx.stroke();
     }
 
-    // 10. Aim Line - Enhanced with gradient and glow
+    // Helper function to simulate trajectory
+    const simulateTrajectory = (startPos: Vector2, velocity: Vector2, vz: number): Vector2[] => {
+        const points: Vector2[] = [];
+        let simPos = { ...startPos };
+        let simVel = { ...velocity };
+        let simZ = 0;
+        let simVz = vz;
+
+        const maxSteps = 500;
+        let step = 0;
+
+        while (step < maxSteps) {
+            points.push({ x: simPos.x, y: simPos.y - simZ });
+
+            // Update position
+            simPos = Vec2.add(simPos, simVel);
+
+            // Height / Z-axis
+            if (simZ > 0 || simVz > 0) {
+                simZ += simVz;
+                simVz -= PHYSICS.GRAVITY;
+
+                // Wind effect (reduced)
+                if (simZ > 0 && gameState.wind) {
+                    simVel.x += gameState.wind.x * 0.002;
+                    simVel.y += gameState.wind.y * 0.002;
+                }
+
+                // Air resistance
+                simVel = Vec2.mult(simVel, PHYSICS.FRICTION_AIR);
+
+                // Bounce
+                if (simZ <= 0) {
+                    simZ = 0;
+                    if (Math.abs(simVz) > 2) {
+                        const bounceFactor = CLUB_STATS[selectedClub]?.bounce || 0.45;
+                        simVz = -simVz * bounceFactor;
+                        simVel = Vec2.mult(simVel, 0.65);
+                    } else {
+                        simVz = 0;
+                        break; // First landing for Wood/Iron
+                    }
+                }
+            }
+
+            // Ground physics after landing
+            if (simZ <= 0 && simVz === 0) {
+                const terrain = getTerrainAt(simPos);
+                let friction = TERRAIN_FRICTION[terrain];
+
+                // Special handling for putter on green
+                if (selectedClub === ClubType.PUTTER && terrain === TerrainType.GREEN) {
+                    friction = 0.99;
+                }
+
+                simVel = Vec2.mult(simVel, friction);
+
+                // Stop condition
+                if (Vec2.mag(simVel) < PHYSICS.VELOCITY_STOP_THRESHOLD) {
+                    points.push({ x: simPos.x, y: simPos.y });
+                    break;
+                }
+            }
+
+            step++;
+        }
+
+        return points;
+    };
+
+    // 10. Aim Line - Enhanced with gradient and glow (with trajectory mode)
     if (dragRef.current.start && dragRef.current.current && !ball.inHole && !gameState.isMoving) {
         const start = ball.pos;
         const dragVector = Vec2.sub(dragRef.current.start, dragRef.current.current);
         const mag = Vec2.mag(dragVector);
         const limitedMag = Math.min(mag, 250);
         const stats = CLUB_STATS[selectedClub];
-        const angle = Math.atan2(dragVector.y, dragVector.x);
-        const endX = start.x + Math.cos(angle) * limitedMag;
-        const endY = start.y + Math.sin(angle) * limitedMag;
         const powerPercent = (limitedMag / 250) * 100;
 
-        // Gradient line
-        const lineGrad = ctx.createLinearGradient(start.x, start.y, endX, endY);
-        lineGrad.addColorStop(0, stats.color);
-        lineGrad.addColorStop(1, `${stats.color}88`);
+        if (trajectoryMode) {
+            // Calculate actual trajectory
+            const dir = Vec2.normalize(dragVector);
+            const force = limitedMag * PHYSICS.POWER_MULTIPLIER * stats.powerMod;
+            const velocity = Vec2.mult(dir, force);
+            const vz = force * (stats.loft / 10);
 
-        // Glow effect
-        ctx.shadowColor = stats.color;
-        ctx.shadowBlur = 8;
+            const trajectoryPoints = simulateTrajectory(start, velocity, vz);
 
-        // Line
-        ctx.beginPath();
-        ctx.moveTo(start.x, start.y);
-        ctx.lineTo(endX, endY);
-        ctx.strokeStyle = lineGrad;
-        ctx.lineWidth = 4;
-        ctx.setLineDash([10, 8]);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.shadowBlur = 0;
+            if (trajectoryPoints.length > 1) {
+                // Draw trajectory curve
+                ctx.beginPath();
+                ctx.moveTo(trajectoryPoints[0].x, trajectoryPoints[0].y);
 
-        // Impact Indicator with glow
-        ctx.shadowColor = stats.color;
-        ctx.shadowBlur = 12;
-        ctx.fillStyle = stats.color;
-        ctx.beginPath();
-        ctx.arc(endX, endY, 6, 0, Math.PI*2);
-        ctx.fill();
+                for (let i = 1; i < trajectoryPoints.length; i++) {
+                    ctx.lineTo(trajectoryPoints[i].x, trajectoryPoints[i].y);
+                }
 
-        // Outer ring
-        ctx.strokeStyle = `${stats.color}AA`;
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(endX, endY, 10, 0, Math.PI*2);
-        ctx.stroke();
-        ctx.shadowBlur = 0;
+                // Gradient along trajectory
+                ctx.strokeStyle = stats.color;
+                ctx.lineWidth = 3;
+                ctx.shadowColor = stats.color;
+                ctx.shadowBlur = 6;
+                ctx.setLineDash([5, 5]);
+                ctx.stroke();
+                ctx.setLineDash([]);
+                ctx.shadowBlur = 0;
 
-        // Power Text with background
+                // Landing point indicator
+                const landingPoint = trajectoryPoints[trajectoryPoints.length - 1];
+                ctx.shadowColor = stats.color;
+                ctx.shadowBlur = 15;
+                ctx.fillStyle = stats.color;
+                ctx.beginPath();
+                ctx.arc(landingPoint.x, landingPoint.y, 8, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Outer ring
+                ctx.strokeStyle = `${stats.color}DD`;
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                ctx.arc(landingPoint.x, landingPoint.y, 14, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.shadowBlur = 0;
+
+                // Distance to landing
+                const landingDist = Vec2.dist(start, landingPoint);
+                const distText = `${Math.round(landingDist)}y`;
+                ctx.font = "bold 16px sans-serif";
+                const distMetrics = ctx.measureText(distText);
+                const distX = landingPoint.x - distMetrics.width / 2;
+                const distY = landingPoint.y + 30;
+
+                // Text background
+                ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
+                ctx.fillRect(distX - 4, distY - 16, distMetrics.width + 8, 22);
+
+                // Text
+                ctx.fillStyle = "white";
+                ctx.shadowColor = "rgba(0, 0, 0, 0.8)";
+                ctx.shadowBlur = 4;
+                ctx.fillText(distText, distX, distY);
+                ctx.shadowBlur = 0;
+            }
+        } else {
+            // Simple straight line mode
+            const angle = Math.atan2(dragVector.y, dragVector.x);
+            const endX = start.x + Math.cos(angle) * limitedMag;
+            const endY = start.y + Math.sin(angle) * limitedMag;
+
+            // Gradient line
+            const lineGrad = ctx.createLinearGradient(start.x, start.y, endX, endY);
+            lineGrad.addColorStop(0, stats.color);
+            lineGrad.addColorStop(1, `${stats.color}88`);
+
+            // Glow effect
+            ctx.shadowColor = stats.color;
+            ctx.shadowBlur = 8;
+
+            // Line
+            ctx.beginPath();
+            ctx.moveTo(start.x, start.y);
+            ctx.lineTo(endX, endY);
+            ctx.strokeStyle = lineGrad;
+            ctx.lineWidth = 4;
+            ctx.setLineDash([10, 8]);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.shadowBlur = 0;
+
+            // Impact Indicator with glow
+            ctx.shadowColor = stats.color;
+            ctx.shadowBlur = 12;
+            ctx.fillStyle = stats.color;
+            ctx.beginPath();
+            ctx.arc(endX, endY, 6, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Outer ring
+            ctx.strokeStyle = `${stats.color}AA`;
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(endX, endY, 10, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.shadowBlur = 0;
+        }
+
+        // Power Text (shown in both modes)
         const powerText = `${Math.round(powerPercent)}%`;
         ctx.font = "bold 16px sans-serif";
         const textMetrics = ctx.measureText(powerText);
-        const textX = endX + 14;
-        const textY = endY - 4;
+        const textX = start.x + 14;
+        const textY = start.y - 14;
 
         // Text background
         ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
@@ -802,7 +1002,7 @@ const GolfGame: React.FC = () => {
   useEffect(() => {
     requestRef.current = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(requestRef.current!);
-  }, [gameState, selectedClub, minimapVisible, isOnGreen]);
+  }, [gameState, selectedClub, minimapVisible, isOnGreen, trajectoryMode]);
 
   useEffect(() => {
     const resize = () => {
@@ -834,23 +1034,29 @@ const GolfGame: React.FC = () => {
 
   const handlePointerUp = () => {
     if (!dragRef.current.start || !dragRef.current.current) return;
-    
+
     const dragVec = Vec2.sub(dragRef.current.start, dragRef.current.current);
-    const power = Math.min(Vec2.mag(dragVec), 250); 
-    
+    const power = Math.min(Vec2.mag(dragVec), 250);
+
     if (power > 10) {
         const stats = CLUB_STATS[selectedClub];
         const dir = Vec2.normalize(dragVec);
-        
+
         const force = power * PHYSICS.POWER_MULTIPLIER * stats.powerMod;
         ballRef.current.vel = Vec2.mult(dir, force);
-        ballRef.current.vz = force * (stats.loft / 10); 
-        
+        ballRef.current.vz = force * (stats.loft / 10);
+
         setGameState(prev => ({ ...prev, strokes: (prev.strokes || 0) + 1, isMoving: true }));
     }
 
     dragRef.current.start = null;
     dragRef.current.current = null;
+  };
+
+  const handleWheel = (e: React.WheelEvent) => {
+    e.preventDefault();
+    const delta = e.deltaY > 0 ? -0.1 : 0.1;
+    setZoomLevel(prev => Math.max(0.5, Math.min(2, prev + delta)));
   };
 
   return (
@@ -861,6 +1067,7 @@ const GolfGame: React.FC = () => {
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerLeave={handlePointerUp}
+        onWheel={handleWheel}
         className="block cursor-crosshair touch-none"
       />
       
@@ -906,12 +1113,26 @@ const GolfGame: React.FC = () => {
             </div>
         )}
 
-        <button
+        <div className="flex gap-4 pointer-events-auto">
+            <button
                 onClick={() => setMinimapVisible(!minimapVisible)}
-                className="bg-gradient-to-br from-slate-900/95 to-slate-800/95 hover:from-slate-800/95 hover:to-slate-700/95 backdrop-blur-xl p-4 w-fit rounded-3xl border-2 border-slate-600/50 text-white pointer-events-auto transition-all duration-300 shadow-[0_8px_32px_rgba(0,0,0,0.5)] hover:shadow-[0_8px_40px_rgba(59,130,246,0.4)] hover:border-blue-500/50 active:scale-95"
+                className="bg-gradient-to-br from-slate-900/95 to-slate-800/95 hover:from-slate-800/95 hover:to-slate-700/95 backdrop-blur-xl p-4 rounded-3xl border-2 border-slate-600/50 text-white transition-all duration-300 shadow-[0_8px_32px_rgba(0,0,0,0.5)] hover:shadow-[0_8px_40px_rgba(59,130,246,0.4)] hover:border-blue-500/50 active:scale-95"
             >
                 <MapIcon size={22} strokeWidth={2.5} />
             </button>
+
+            <button
+                onClick={() => setTrajectoryMode(!trajectoryMode)}
+                className={`backdrop-blur-xl p-4 rounded-3xl border-2 transition-all duration-300 shadow-[0_8px_32px_rgba(0,0,0,0.5)] active:scale-95 ${
+                    trajectoryMode
+                        ? 'bg-gradient-to-br from-green-600/95 to-green-700/95 border-green-400/70 shadow-[0_8px_40px_rgba(34,197,94,0.4)]'
+                        : 'bg-gradient-to-br from-slate-900/95 to-slate-800/95 border-slate-600/50 hover:from-slate-800/95 hover:to-slate-700/95 hover:border-slate-500'
+                } text-white`}
+                title={trajectoryMode ? "关闭抛物线模式" : "开启抛物线模式"}
+            >
+                <Target size={22} strokeWidth={2.5} />
+            </button>
+        </div>
       </div>
 
       {/* Top Right: Wind (Below Minimap) - Enhanced UI */}
@@ -991,7 +1212,7 @@ const GolfGame: React.FC = () => {
                     <span className={`text-[10px] mt-1.5 font-bold relative z-10 ${
                         selectedClub === club ? 'text-blue-600' : 'text-slate-500'
                     }`}>
-                        {CLUB_STATS[club].maxDist}y
+                        {calculateMaxDistance(club)}码
                     </span>
                 </button>
             );
