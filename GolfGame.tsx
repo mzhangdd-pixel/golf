@@ -1,11 +1,11 @@
 /// <reference lib="dom" />
 import React, { useRef, useEffect, useState } from 'react';
-import { 
-  Vector2, Ball, GameState, TerrainType, ClubType, Particle, Course, TrailPoint 
-} from '../types';
-import { PHYSICS, TERRAIN_FRICTION, COLORS, HOLE_RADIUS, BALL_RADIUS, CLUB_STATS } from '../constants';
-import { Vec2, isPointInPoly } from '../utils/vector.ts';
-import { generateCourse } from '../utils/procedural.ts';
+import {
+  Vector2, Ball, GameState, TerrainType, ClubType, Particle, Course, TrailPoint
+} from './types';
+import { PHYSICS, TERRAIN_FRICTION, COLORS, HOLE_RADIUS, BALL_RADIUS, CLUB_STATS } from './constants';
+import { Vec2, isPointInPoly } from './vector';
+import { generateCourse } from './procedural';
 import { Wind, Flag, Target, MapPin, RotateCcw, Map as MapIcon, Ban } from 'lucide-react';
 
 const GolfGame: React.FC = () => {

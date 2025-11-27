@@ -1,5 +1,5 @@
 import React from 'react';
-import GolfGame from './components/GolfGame';
+import GolfGame from './GolfGame';
 
 function App() {
   return (

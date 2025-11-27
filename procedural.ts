@@ -1,6 +1,6 @@
-import { Course, TerrainShape, TerrainType, Vector2 } from '../types';
-import { Vec2, isPointInPoly } from './vector.ts';
-import { GENERATION_PARAMS } from '../constants';
+import { Course, TerrainShape, TerrainType, Vector2 } from './types';
+import { Vec2, isPointInPoly } from './vector';
+import { GENERATION_PARAMS } from './constants';
 
 // Helper to create circle polygon
 const createCirclePoly = (center: Vector2, radius: number, segments: number = 16): Vector2[] => {

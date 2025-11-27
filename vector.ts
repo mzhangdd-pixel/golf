@@ -1,4 +1,4 @@
-import { Vector2 } from '../types';
+import { Vector2 } from './types';
 
 export const Vec2 = {
   add: (v1: Vector2, v2: Vector2): Vector2 => ({ x: v1.x + v2.x, y: v1.y + v2.y }),
